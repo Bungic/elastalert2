@@ -13,6 +13,7 @@
 - [Spike] Fix `field_value` being ignored when the field is nested in the document - [#1785](https://github.com/jertel/elastalert2/pull/1785) - @GTosetti
 - [Alertmanager] Alerts no longer show as starting in the future when `alertmanager_resolve_time` is used; introduced `startsAt` property - [#1788](https://github.com/jertel/elastalert2/pull/1788) - @victorhaggqvist
 - Python 3.15.2 to 3.15.3 - [#1795](https://github.com/jertel/elastalert2/pull/1795) - @nsano-rururu
+- [Spike Aggregation] Do not disable the rule when `query_key` is a numeric field or when a metric is empty, and ignore placeholders for `min` and `max` - [#XXXX](https://github.com/jertel/elastalert2/pull/XXXX) - @Bungic
 
 # 2.32.0
 

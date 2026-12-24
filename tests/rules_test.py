@@ -1540,6 +1540,70 @@ def test_spike_percentiles():
     assert len(rule.matches) == 1
 
 
+def spike_aggregation_rule(metric_agg_type, **options):
+    rules = {'timeframe': datetime.timedelta(minutes=5),
+             'timestamp_field': '@timestamp',
+             'metric_agg_type': metric_agg_type,
+             'metric_agg_key': 'took',
+             'spike_type': 'up',
+             'spike_height': 3}
+    rules.update(options)
+    return SpikeMetricAggregationRule(rules)
+
+
+def run_spike_aggregation(rule, payloads):
+    """ Passes one payload for each timeframe, the same way as ElastAlerter.run_rule """
+    timestamp = ts_to_dt('2026-12-24T00:00:00Z')
+    for payload in payloads:
+        rule.add_aggregation_data({timestamp: payload})
+        rule.garbage_collect(timestamp)
+        timestamp += rule.rules['timeframe']
+    return rule.matches
+
+
+@pytest.mark.parametrize('metric_agg_type', ['min', 'max', 'avg', 'sum'])
+@pytest.mark.parametrize('key, expected_key', [(500, '500'), (1.5, '1.5'), ('error', 'error')])
+def test_spike_metric_aggregation_query_key_types(metric_agg_type, key, expected_key):
+    # Elasticsearch returns the key of a numeric field as a number
+    rule = spike_aggregation_rule(metric_agg_type, query_key='status')
+    payloads = [{'bucket_aggs': {'buckets': [{'key': key, 'doc_count': 1, rule.metric_key: {'value': value}}]}}
+                for value in (10, 10, 10, 50)]
+
+    matches = run_spike_aggregation(rule, payloads)
+    assert [(m['status'], m['reference_count'], m['spike_count']) for m in matches] == [(expected_key, 10, 50)]
+
+
+def test_spike_metric_aggregation_compound_query_key_with_numbers():
+    rule = spike_aggregation_rule('avg', query_key='host,status')
+    payloads = [{'bucket_aggs': {'buckets': [
+        {'key': host, 'bucket_aggs': {'buckets': [
+            {'key': status, rule.metric_key: {'value': value if (host, status) == ('b', 500) else 10}}
+            for status in (200, 500)]}}
+        for host in ('a', 'b')]}} for value in (10, 10, 10, 50)]
+
+    assert [m['host,status'] for m in run_spike_aggregation(rule, payloads)] == ['b,500']
+
+
+@pytest.mark.parametrize('metric_agg_type', ['min', 'max', 'avg'])
+@pytest.mark.parametrize('values, expected_matches', [
+    ((10, 10, None, 10, 10, 50), 1),
+    ((None, None, None, None), 0),
+    ((10, 10, 10, None), 0),
+])
+def test_spike_metric_aggregation_without_documents(metric_agg_type, values, expected_matches):
+    # The value is null when no document in the time window has the field
+    rule = spike_aggregation_rule(metric_agg_type)
+    payloads = [{rule.metric_key: {'value': value}} for value in values]
+
+    assert len(run_spike_aggregation(rule, payloads)) == expected_matches
+
+
+@pytest.mark.parametrize('metric_agg_type', ['min', 'max', 'avg'])
+def test_spike_metric_aggregation_constant_value_is_no_spike(metric_agg_type):
+    rule = spike_aggregation_rule(metric_agg_type, spike_type='both')
+    assert run_spike_aggregation(rule, [{rule.metric_key: {'value': 10}}] * 5) == []
+
+
 @pytest.mark.parametrize(
     ["metric_agg_script", "expected_percents"],
     [

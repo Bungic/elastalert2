@@ -329,34 +329,22 @@ class EventWindow(object):
         """ Count the number of events in the window. """
         return self.running_count
 
+    def values(self):
+        """ The values in the window, without placeholders and without empty (null) metrics. """
+        return [value for event, value in self.data if "placeholder" not in event and value is not None]
+
     def mean(self):
         """ Compute the mean of the value_field in the window. """
-        if len(self.data) > 0:
-            datasum = 0
-            datalen = 0
-            for dat in self.data:
-                if "placeholder" not in dat[0]:
-                    datasum += dat[1]
-                    datalen += 1
-            if datalen > 0:
-                return datasum / float(datalen)
-            return None
-        else:
-            return None
+        values = self.values()
+        return sum(values) / float(len(values)) if values else None
 
     def min(self):
         """ The minimum of the value_field in the window. """
-        if len(self.data) > 0:
-            return min([x[1] for x in self.data])
-        else:
-            return None
+        return min(self.values(), default=None)
 
     def max(self):
         """ The maximum of the value_field in the window. """
-        if len(self.data) > 0:
-            return max([x[1] for x in self.data])
-        else:
-            return None
+        return max(self.values(), default=None)
 
     def __iter__(self):
         return iter(self.data)
@@ -1218,22 +1206,22 @@ class SpikeMetricAggregationRule(BaseAggregationRule, SpikeRule):
                 self.handle_event(event, agg_value, 'all')
         return
 
-    def unwrap_term_buckets(self, timestamp, term_buckets, qk=[]):
+    def unwrap_term_buckets(self, timestamp, term_buckets, qk=()):
         """
         create separate spike event trackers for each term,
         handle compound query keys
         """
         for term_data in term_buckets['buckets']:
-            qk.append(term_data['key'])
+            # The key of a numeric, date or boolean field is a number
+            term_qk = qk + (str(term_data['key']),)
 
             # handle compound query keys (nested aggregations)
             if term_data.get('bucket_aggs'):
-                self.unwrap_term_buckets(timestamp, term_data['bucket_aggs'], qk)
-                # reset the query key to consider the proper depth for N > 2
-                del qk[-1]
+                self.unwrap_term_buckets(timestamp, term_data['bucket_aggs'], term_qk)
                 continue
 
-            qk_str = ','.join(qk)
+            qk_str = ','.join(term_qk)
+
             if self.rules['metric_agg_type'] in self.allowed_percent_aggregations:
                 agg_value = list(term_data[self.metric_key]['values'].values())[0]
             else:
@@ -1242,9 +1230,6 @@ class SpikeMetricAggregationRule(BaseAggregationRule, SpikeRule):
                      self.rules['query_key']: qk_str}
             # pass to SpikeRule's tracker
             self.handle_event(event, agg_value, qk_str)
-
-            # handle unpack of lowest level
-            del qk[-1]
         return
 
     def get_match_str(self, match):
